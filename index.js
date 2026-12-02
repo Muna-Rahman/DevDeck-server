@@ -12,6 +12,7 @@ import {
   parseSearchLimit,
   SEARCH_MAX_QUERY_LENGTH,
 } from "./search.js";
+import { sanitizeTags } from "./tags.js";
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -456,8 +457,17 @@ app.get("/api/cards", async (req, res) => {
     const db = await getDatabase();
 
     const cardsCollection = db.collection("cards");
+
+    // Optional ?tag=<name> filter. Only a plain string is accepted (a repeated
+    // param arrives as an array) and the match ignores case, like the client does.
+    const listFilter = { userId: currentUserId };
+    if (typeof req.query.tag === "string" && req.query.tag.trim()) {
+      const escapedTag = req.query.tag.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      listFilter.tags = { $regex: `^${escapedTag}$`, $options: "i" };
+    }
+
     const workspaceCards = await cardsCollection
-      .find({ userId: currentUserId })
+      .find(listFilter)
       .sort({ createdAt: -1 })
       .limit(100)
       .toArray();
@@ -530,7 +540,7 @@ app.post("/api/cards", async (req, res) => {
       // New cards land at the top of the grid. Negative timestamps are always lower than
       // any index written by the reorder endpoint (0..n), and newer cards get lower values.
       order: -Date.now(),
-      tags: Array.isArray(tags) ? tags : [],
+      tags: sanitizeTags(tags),
       content: content || {},
       metadata: resolvedMetadata,
       // clientRequestId helps catch double clicks; contentHash prevents exact duplicate cards
@@ -798,7 +808,8 @@ app.put("/api/cards/:id", async (req, res) => {
     const updateFields = { updatedAt: new Date() };
     if (title) updateFields.title = title;
     if (content) updateFields.content = content;
-    if (tags) updateFields.tags = tags;
+    // An empty array is valid here: it's how a user clears every tag from a card
+    if (Array.isArray(tags)) updateFields.tags = sanitizeTags(tags);
     if (metadata) updateFields.metadata = metadata;
 
     // Recalculate the content hash so our duplicate detection stays accurate after editing
